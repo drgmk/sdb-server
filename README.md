@@ -160,6 +160,14 @@ launchctl print gui/$UID/com.drgmk.sdb-cleanup
 
 Use `bin/uninstall-cleanup` to unload and disable the job.
 
+## Automated operations
+
+The daily health review, its narrowly scoped repair authority, backup and Time
+Machine expectations, and rules for avoiding false alarms are documented in
+[the automated-operations runbook](docs/automated-operations.md). Keep this
+source-controlled runbook in step with the live scheduler configuration; the
+scheduler's credentials, host-specific state, and observations remain local.
+
 ## Backups
 
 Install the per-user launchd job once on each macOS server:
