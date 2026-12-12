@@ -4,6 +4,9 @@ set -u
 
 source ${0:A:h}/common
 
+service_label="com.drgmk.sdb-server"
+service_domain="gui/$(id -u)"
+
 show_process() {
     local label=$1
     local pid_file=$2
@@ -20,6 +23,31 @@ show_process() {
 show_process "sdf backend" "$SDB_SERVER_ROOT/run/sdf.pid"
 show_process "sdb review backend" "$SDB_SERVER_ROOT/run/sdb-review.pid"
 show_process "Apache frontend" "$SDB_SERVER_ROOT/run/httpd.pid"
+
+launchd_report=$(launchctl print "$service_domain/$service_label" 2>&1 || true)
+if [[ "$launchd_report" == *"Could not find service"* ]] \
+    || [[ "$launchd_report" == *"Service not found"* ]]; then
+    print "launchd service: not loaded ($service_label)"
+else
+    launchd_state=$(print -r -- "$launchd_report" \
+        | sed -n 's/^[[:space:]]*state = //p' | head -n 1)
+    launchd_pid=$(print -r -- "$launchd_report" \
+        | sed -n 's/^[[:space:]]*pid = //p' | head -n 1)
+    launchd_runs=$(print -r -- "$launchd_report" \
+        | sed -n 's/^[[:space:]]*runs = //p' | head -n 1)
+    launchd_exit=$(print -r -- "$launchd_report" \
+        | sed -n 's/^[[:space:]]*last exit code = //p' | head -n 1)
+    print "launchd service: ${launchd_state:-unknown} (${service_label})"
+    [[ -n "$launchd_pid" ]] && print "launchd PID: $launchd_pid"
+    [[ -n "$launchd_runs" ]] && print "launchd starts: $launchd_runs"
+    if [[ -n "$launchd_exit" ]]; then
+        if [[ "$launchd_state" == running ]]; then
+            print "launchd last exit code: $launchd_exit (previous process; job currently running)"
+        else
+            print "launchd last exit code: $launchd_exit"
+        fi
+    fi
+fi
 
 public_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
     "http://$FRONTEND_HOST:$FRONTEND_PORT/" 2>/dev/null || true)
@@ -43,3 +71,26 @@ print "Review without credentials: ${review_status:-unreachable} (expected 303)"
 print "Herschel publication: ${herschel_status:-unreachable} (expected 200)"
 print "sdf documentation: ${sdf_docs_status:-unreachable} (expected 200)"
 print "sdb documentation: ${sdb_docs_status:-unreachable} (expected 200)"
+
+if [[ "$public_status" != 200 || "$samples_status" != 200 \
+    || "$admin_status" != 303 || "$review_status" != 303 \
+    || "$herschel_status" != 200 || "$sdf_docs_status" != 200 \
+    || "$sdb_docs_status" != 200 ]]; then
+    service_log="$SDB_SERVER_ROOT/logs/service.log"
+    if [[ -r "$service_log" ]]; then
+        failure_line=$(rg -n \
+            'build finished with problems|did not become ready|already running|Syntax error|Missing .*configuration|A website process exited unexpectedly' \
+            "$service_log" | tail -n 1 | cut -d: -f1)
+        if [[ -n "$failure_line" ]]; then
+            first_line=$(( failure_line > 8 ? failure_line - 8 : 1 ))
+            last_line=$(( failure_line + 2 ))
+            print "Recent startup failure from service.log (lines $first_line-$last_line):"
+            sed -n "${first_line},${last_line}p" "$service_log"
+        else
+            print "No recognized startup failure found in $service_log."
+            print "Inspect recent details with: tail -n 100 $service_log"
+        fi
+    else
+        print "Service log unavailable: $service_log"
+    fi
+fi
